@@ -1,0 +1,17 @@
+# Vault data (never commit real credentials)
+vault_data/
+*.enc
+*.key
+*.salt
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
