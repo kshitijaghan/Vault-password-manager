@@ -1,6 +1,6 @@
 import string
 import pytest
-from project import MIN_LENGTH, generate_password
+from project import MIN_LENGTH, check_password_strength, generate_password
 
 def test_generate_password_length():
     for length in [8, 16, 32, 64]:
@@ -51,3 +51,51 @@ def test_generate_password_rejects_impossible_length():
     assert any(c in string.ascii_lowercase for c in password)
     assert any(c in string.digits for c in password)
     assert any(c in string.punctuation for c in password)
+
+def test_check_password_strength_weak():
+    """A short password with only lowercase is Weak."""
+    result = check_password_strength("abc")
+    assert result["label"] == "Weak"
+    assert result["score"] <= 2
+    assert result["details"]["length_8"] is False
+    assert result["details"]["uppercase"] is False
+    assert result["details"]["digit"] is False
+
+
+def test_check_password_strength_strong():
+    """A 16-char password with all categories is Very Strong."""
+    result = check_password_strength("Abcdefgh12345678!@")
+    assert result["label"] == "Very Strong"
+    assert result["score"] == 7
+    assert all(result["details"].values())
+
+
+def test_check_password_strength_missing_categories():
+    """A long lowercase-only password is not top-tier."""
+    result = check_password_strength("abcdefghijklmnop")
+    assert result["details"]["lowercase"] is True
+    assert result["details"]["uppercase"] is False
+    assert result["details"]["digit"] is False
+    assert result["details"]["symbol"] is False
+    assert result["label"] in ("Weak", "Fair", "Strong")
+
+
+def test_check_password_strength_advice():
+    """Advice mentions the missing categories."""
+    result = check_password_strength("abc")
+    assert any("8 characters" in a for a in result["advice"])
+    assert any("uppercase" in a for a in result["advice"])
+    assert any("digit" in a for a in result["advice"])
+
+
+def test_check_password_strength_regex_symbols():
+    """Non-alphanumeric characters are detected as symbols."""
+    result = check_password_strength("abcdefgh!")
+    assert result["details"]["symbol"] is True
+
+
+def test_check_password_strength_empty():
+    """Empty password scores 0 and is Weak."""
+    result = check_password_strength("")
+    assert result["score"] == 0
+    assert result["label"] == "Weak"
