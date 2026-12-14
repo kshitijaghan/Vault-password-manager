@@ -2,8 +2,13 @@ import secrets
 import string
 import re
 from datetime import date
+import json
+import os
+from pathlib import Path
 
 MIN_LENGTH = 8
+VAULT_DIR = Path("vault_data")
+VAULT_FILE = VAULT_DIR / "vault.json"
 
 class Credential:
     """Represents one saved account credential."""
@@ -184,6 +189,54 @@ class PasswordGenerator:
 
     def check_strength(self, password: str) -> dict:
         return check_password_strength(password)
+
+def save_vault(manager: PasswordManager, path: Path = VAULT_FILE) -> None:
+    """Save the manager's credentials to a JSON file atomically.
+
+    Creates the parent directory if it doesn't exist.
+    Writes to a temp file first, then replaces the target,
+    so an interrupted save never destroys the previous vault.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    data = {
+        "version": 1,
+        "credentials": [c.to_dict() for c in manager.all()],
+    }
+
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp_path, path)
+
+
+def load_vault(path: Path = VAULT_FILE) -> PasswordManager:
+    """Load a vault from a JSON file into a PasswordManager.
+
+    Raises FileNotFoundError if the file does not exist.
+    Raises ValueError if the file is not valid JSON or has an
+    unexpected structure.
+    """
+    path = Path(path)
+    with open(path, "r", encoding="utf-8") as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Vault file is corrupted: {e}") from e
+
+    if not isinstance(data, dict) or "credentials" not in data:
+        raise ValueError("Vault file has an unexpected structure.")
+
+    manager = PasswordManager()
+    for item in data["credentials"]:
+        manager.credentials.append(Credential.from_dict(item))
+    return manager
+
+
+def vault_exists(path: Path = VAULT_FILE) -> bool:
+    """Return True if the vault file exists."""
+    return Path(path).is_file()
 
 def generate_password(
     length: int,

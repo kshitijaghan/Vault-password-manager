@@ -9,10 +9,13 @@ from project import (
     check_password_strength,
     delete_credential,
     generate_password,
+    load_vault,
     reveal_credential,
+    save_vault,
     search_credential,
     update_credential,
     validate_credential,
+    vault_exists,
     view_credentials,
 )
 
@@ -282,3 +285,61 @@ def test_password_generator_class():
     result = gen.check_strength(pw)
     assert "score" in result
     assert "label" in result
+
+def test_save_and_load_vault_roundtrip(tmp_path):
+    path = tmp_path / "vault.json"
+    m = PasswordManager()
+    m.add("github.com", "alice", "dummy-pw")
+    m.add("gitlab.com", "bob", "dummy-pw2")
+    save_vault(m, path)
+
+    assert path.exists()
+    loaded = load_vault(path)
+    assert len(loaded) == 2
+    assert loaded.find("github.com", "alice").password == "dummy-pw"
+    assert loaded.find("gitlab.com", "bob").password == "dummy-pw2"
+
+
+def test_save_creates_directory(tmp_path):
+    nested = tmp_path / "sub" / "vault.json"
+    m = PasswordManager()
+    m.add("github.com", "alice", "pw")
+    save_vault(m, nested)
+    assert nested.exists()
+
+
+def test_load_missing_file_raises(tmp_path):
+    path = tmp_path / "nope.json"
+    with pytest.raises(FileNotFoundError):
+        load_vault(path)
+
+
+def test_load_corrupted_json_raises_value_error(tmp_path):
+    path = tmp_path / "vault.json"
+    path.write_text("not valid json {", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_vault(path)
+
+
+def test_load_wrong_structure_raises(tmp_path):
+    path = tmp_path / "vault.json"
+    path.write_text('{"foo": "bar"}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_vault(path)
+
+
+def test_vault_exists(tmp_path):
+    path = tmp_path / "vault.json"
+    assert vault_exists(path) is False
+    path.write_text("{}", encoding="utf-8")
+    assert vault_exists(path) is True
+
+
+def test_save_is_atomic_no_tmp_left_behind(tmp_path):
+    path = tmp_path / "vault.json"
+    m = PasswordManager()
+    m.add("github.com", "alice", "pw")
+    save_vault(m, path)
+    # No .tmp file should remain
+    leftovers = list(tmp_path.glob("*.tmp"))
+    assert leftovers == []
