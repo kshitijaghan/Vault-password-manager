@@ -1,6 +1,17 @@
 import string
 import pytest
-from project import MIN_LENGTH, check_password_strength, generate_password
+from project import (
+    MIN_LENGTH,
+    add_credential,
+    check_password_strength,
+    delete_credential,
+    generate_password,
+    reveal_credential,
+    search_credential,
+    update_credential,
+    validate_credential,
+    view_credentials,
+)
 
 def test_generate_password_length():
     for length in [8, 16, 32, 64]:
@@ -99,3 +110,96 @@ def test_check_password_strength_empty():
     result = check_password_strength("")
     assert result["score"] == 0
     assert result["label"] == "Weak"
+
+def test_validate_credential_valid():
+    assert validate_credential("github.com", "user@example.com", "pw") is True
+
+
+def test_validate_credential_invalid():
+    assert validate_credential("", "user", "pw") is False
+    assert validate_credential("not a domain", "user", "pw") is False
+    assert validate_credential("github.com", "", "pw") is False
+    assert validate_credential("github.com", "user", "") is False
+    assert validate_credential("localhost", "user", "pw") is False
+
+
+def test_add_credential_and_search():
+    vault = []
+    cred = add_credential(vault, "github.com", "alice", "S3cret!")
+    assert cred["website"] == "github.com"
+    assert len(vault) == 1
+    found = search_credential(vault, "github.com", "alice")
+    assert found is cred
+    assert search_credential(vault, "GITHUB.COM", "ALICE") is cred
+
+
+def test_add_credential_rejects_duplicate():
+    vault = []
+    add_credential(vault, "github.com", "alice", "pw1")
+    with pytest.raises(ValueError):
+        add_credential(vault, "github.com", "alice", "pw2")
+
+
+def test_add_credential_rejects_invalid():
+    vault = []
+    with pytest.raises(ValueError):
+        add_credential(vault, "not a domain", "alice", "pw")
+
+
+def test_search_credential_by_website_only():
+    vault = []
+    add_credential(vault, "github.com", "alice", "pw")
+    add_credential(vault, "gitlab.com", "bob", "pw")
+    assert search_credential(vault, "github.com")["username"] == "alice"
+
+
+def test_search_credential_not_found():
+    vault = []
+    add_credential(vault, "github.com", "alice", "pw")
+    assert search_credential(vault, "github.com", "bob") is None
+
+
+def test_view_credentials_hides_password():
+    vault = []
+    add_credential(vault, "github.com", "alice", "S3cret!")
+    view = view_credentials(vault)
+    assert len(view) == 1
+    assert "password" not in view[0]
+    assert view[0]["website"] == "github.com"
+
+
+def test_update_credential_password():
+    vault = []
+    add_credential(vault, "github.com", "alice", "oldpw")
+    updated = update_credential(vault, "github.com", "alice", new_password="newpw")
+    assert updated["password"] == "newpw"
+    assert search_credential(vault, "github.com", "alice")["password"] == "newpw"
+
+
+def test_update_credential_username_collision():
+    vault = []
+    add_credential(vault, "github.com", "alice", "pw")
+    add_credential(vault, "github.com", "bob", "pw")
+    with pytest.raises(ValueError):
+        update_credential(vault, "github.com", "alice", new_username="bob")
+
+
+def test_update_credential_not_found():
+    vault = []
+    with pytest.raises(ValueError):
+        update_credential(vault, "github.com", "ghost", new_password="pw")
+
+
+def test_delete_credential():
+    vault = []
+    add_credential(vault, "github.com", "alice", "pw")
+    assert delete_credential(vault, "github.com", "alice") is True
+    assert delete_credential(vault, "github.com", "alice") is False
+    assert len(vault) == 0
+
+
+def test_reveal_credential():
+    vault = []
+    add_credential(vault, "github.com", "alice", "S3cret!")
+    assert reveal_credential(vault, "github.com", "alice") == "S3cret!"
+    assert reveal_credential(vault, "github.com", "ghost") is None
