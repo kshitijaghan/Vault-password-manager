@@ -29,6 +29,14 @@ Identity of a credential = (website, username) pair.
 - Milestone 6+: Credential class; PasswordManager holds list[Credential].
 - Dict keys and class attribute names are identical for trivial (de)serialization.
 
+## CLI structure
+- Pre-unlock menu: create vault, unlock vault, exit.
+- Vault menu: add, view, search, generate, check strength,
+  update, delete, report, lock, exit.
+- Lock saves and returns to pre-unlock menu.
+- Exit saves and terminates.
+- Invalid choices re-prompt; Ctrl-C / EOF exits cleanly.
+
 ## Edge cases
 - Corrupt vault file -> controlled error, never overwrite.
 - Wrong master password -> retry N times, then exit.
