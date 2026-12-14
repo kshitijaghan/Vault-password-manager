@@ -7,10 +7,16 @@ from project import (
     PasswordManager,
     add_credential,
     check_password_strength,
+    decrypt_vault,
     delete_credential,
+    derive_key,
+    encrypt_vault,
     generate_password,
+    load_encrypted_vault,
     load_vault,
+    prompt_master_password,
     reveal_credential,
+    save_encrypted_vault,
     save_vault,
     search_credential,
     update_credential,
@@ -343,3 +349,100 @@ def test_save_is_atomic_no_tmp_left_behind(tmp_path):
     # No .tmp file should remain
     leftovers = list(tmp_path.glob("*.tmp"))
     assert leftovers == []
+
+def test_derive_key_is_deterministic():
+    """Same password + salt -> same key."""
+    salt = b"0" * 16
+    k1 = derive_key("master", salt)
+    k2 = derive_key("master", salt)
+    assert k1 == k2
+
+
+def test_derive_key_differs_with_different_salt():
+    """Different salt -> different key."""
+    k1 = derive_key("master", b"0" * 16)
+    k2 = derive_key("master", b"1" * 16)
+    assert k1 != k2
+
+
+def test_derive_key_differs_with_different_password():
+    salt = b"0" * 16
+    k1 = derive_key("master1", salt)
+    k2 = derive_key("master2", salt)
+    assert k1 != k2
+
+
+def test_encrypt_decrypt_roundtrip():
+    """Encrypt then decrypt with the same password returns the data."""
+    m = PasswordManager()
+    m.add("github.com", "alice", "dummy-pw")
+    blob = encrypt_vault(m, "master-pw")
+    loaded = decrypt_vault(blob, "master-pw")
+    assert len(loaded) == 1
+    assert loaded.find("github.com", "alice").password == "dummy-pw"
+
+
+def test_decrypt_wrong_password_raises():
+    """Wrong master password must raise ValueError."""
+    m = PasswordManager()
+    m.add("github.com", "alice", "dummy-pw")
+    blob = encrypt_vault(m, "correct-pw")
+    with pytest.raises(ValueError):
+        decrypt_vault(blob, "wrong-pw")
+
+
+def test_decrypt_tampered_ciphertext_raises():
+    """Tampered ciphertext must raise ValueError."""
+    m = PasswordManager()
+    m.add("github.com", "alice", "dummy-pw")
+    blob = encrypt_vault(m, "master-pw")
+    # Flip a byte in the ciphertext portion
+    tampered = bytearray(blob)
+    tampered[-1] ^= 0xFF
+    with pytest.raises(ValueError):
+        decrypt_vault(bytes(tampered), "master-pw")
+
+
+def test_decrypt_truncated_blob_raises():
+    """Too-short blob must raise ValueError."""
+    with pytest.raises(ValueError):
+        decrypt_vault(b"short", "master-pw")
+
+
+def test_save_and_load_encrypted_vault(tmp_path):
+    """Full save/load roundtrip through the file system."""
+    path = tmp_path / "vault.enc"
+    m = PasswordManager()
+    m.add("github.com", "alice", "dummy-pw")
+    save_encrypted_vault(m, "master-pw", path)
+
+    assert path.exists()
+    loaded = load_encrypted_vault("master-pw", path)
+    assert len(loaded) == 1
+    assert loaded.find("github.com", "alice").password == "dummy-pw"
+
+
+def test_load_encrypted_vault_wrong_password(tmp_path):
+    path = tmp_path / "vault.enc"
+    m = PasswordManager()
+    m.add("github.com", "alice", "dummy-pw")
+    save_encrypted_vault(m, "correct-pw", path)
+    with pytest.raises(ValueError):
+        load_encrypted_vault("wrong-pw", path)
+
+
+def test_encrypted_file_does_not_contain_plaintext(tmp_path):
+    """The saved file must not contain the plaintext password."""
+    path = tmp_path / "vault.enc"
+    m = PasswordManager()
+    m.add("github.com", "alice", "SUPER_SECRET_PW")
+    save_encrypted_vault(m, "master-pw", path)
+    raw = path.read_bytes()
+    assert b"SUPER_SECRET_PW" not in raw
+    assert b"github.com" not in raw
+
+
+def test_load_encrypted_vault_missing_file(tmp_path):
+    path = tmp_path / "nope.enc"
+    with pytest.raises(FileNotFoundError):
+        load_encrypted_vault("master-pw", path)

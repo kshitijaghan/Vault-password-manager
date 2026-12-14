@@ -5,10 +5,19 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import base64
+import getpass
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 MIN_LENGTH = 8
 VAULT_DIR = Path("vault_data")
 VAULT_FILE = VAULT_DIR / "vault.json"
+VAULT_DIR = Path("vault_data")
+VAULT_FILE = VAULT_DIR / "vault.enc"  # changed from vault.json
+SALT_LENGTH = 16
+PBKDF2_ITERATIONS = 100_000
 
 class Credential:
     """Represents one saved account credential."""
@@ -237,6 +246,120 @@ def load_vault(path: Path = VAULT_FILE) -> PasswordManager:
 def vault_exists(path: Path = VAULT_FILE) -> bool:
     """Return True if the vault file exists."""
     return Path(path).is_file()
+
+def derive_key(master_password: str, salt: bytes) -> bytes:
+    """Derive a Fernet-compatible key from a master password and salt.
+
+    Uses PBKDF2HMAC with SHA256, 32-byte output, 100,000 iterations.
+    Returns a URL-safe base64-encoded key suitable for Fernet.
+    """
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=PBKDF2_ITERATIONS,
+    )
+    raw_key = kdf.derive(master_password.encode("utf-8"))
+    return base64.urlsafe_b64encode(raw_key)
+
+
+def encrypt_vault(manager: PasswordManager, master_password: str) -> bytes:
+    """Encrypt the manager's credentials into a binary blob.
+
+    Format: salt (16 bytes) + Fernet token.
+    Generates a fresh random salt each time.
+    """
+    salt = os.urandom(SALT_LENGTH)
+    key = derive_key(master_password, salt)
+    fernet = Fernet(key)
+
+    data = {
+        "version": 1,
+        "credentials": [c.to_dict() for c in manager.all()],
+    }
+    plaintext = json.dumps(data).encode("utf-8")
+    ciphertext = fernet.encrypt(plaintext)
+    return salt + ciphertext
+
+
+def decrypt_vault(blob: bytes, master_password: str) -> PasswordManager:
+    """Decrypt a vault blob into a PasswordManager.
+
+    Raises ValueError if the master password is wrong or the
+    ciphertext has been tampered with.
+    """
+    if len(blob) < SALT_LENGTH + 1:
+        raise ValueError("Vault data is too short or corrupted.")
+
+    salt = blob[:SALT_LENGTH]
+    ciphertext = blob[SALT_LENGTH:]
+
+    key = derive_key(master_password, salt)
+    fernet = Fernet(key)
+
+    try:
+        plaintext = fernet.decrypt(ciphertext)
+    except InvalidToken as e:
+        raise ValueError("Wrong master password or corrupted vault.") from e
+
+    try:
+        data = json.loads(plaintext.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise ValueError("Decrypted data is not valid JSON.") from e
+
+    if not isinstance(data, dict) or "credentials" not in data:
+        raise ValueError("Vault data has unexpected structure.")
+
+    manager = PasswordManager()
+    for item in data["credentials"]:
+        manager.credentials.append(Credential.from_dict(item))
+    return manager
+
+
+def save_encrypted_vault(
+    manager: PasswordManager,
+    master_password: str,
+    path: Path = VAULT_FILE,
+) -> None:
+    """Encrypt and save the vault atomically."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = encrypt_vault(manager, master_password)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp_path, "wb") as f:
+        f.write(blob)
+    os.replace(tmp_path, path)
+
+
+def load_encrypted_vault(
+    master_password: str,
+    path: Path = VAULT_FILE,
+) -> PasswordManager:
+    """Load and decrypt a vault file.
+
+    Raises FileNotFoundError if the file doesn't exist.
+    Raises ValueError if decryption fails.
+    """
+    path = Path(path)
+    with open(path, "rb") as f:
+        blob = f.read()
+    return decrypt_vault(blob, master_password)
+
+
+def prompt_master_password(confirm: bool = False) -> str:
+    """Prompt for the master password using getpass.
+
+    If confirm=True, ask twice and verify they match.
+    Raises ValueError on mismatch or empty password.
+    """
+    password = getpass.getpass("Master password: ")
+    if not password:
+        raise ValueError("Master password cannot be empty.")
+    if confirm:
+        again = getpass.getpass("Confirm master password: ")
+        if password != again:
+            raise ValueError("Passwords did not match.")
+    return password
 
 def generate_password(
     length: int,
