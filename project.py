@@ -5,6 +5,185 @@ from datetime import date
 
 MIN_LENGTH = 8
 
+class Credential:
+    """Represents one saved account credential."""
+
+    def __init__(
+        self,
+        website: str,
+        username: str,
+        password: str,
+        category: str = "General",
+        created: str | None = None,
+        updated: str | None = None,
+    ) -> None:
+        self.website = website
+        self.username = username
+        self.password = password
+        self.category = category
+        today = date.today().isoformat()
+        self.created = created if created is not None else today
+        self.updated = updated if updated is not None else today
+
+    @property
+    def identity(self) -> tuple[str, str]:
+        """Return the (website, username) pair that uniquely identifies this credential."""
+        return (self.website.lower(), self.username.lower())
+
+    def to_dict(self) -> dict:
+        """Return a JSON-friendly dict representation."""
+        return {
+            "website": self.website,
+            "username": self.username,
+            "password": self.password,
+            "category": self.category,
+            "created": self.created,
+            "updated": self.updated,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Credential":
+        """Reconstruct a Credential from a dict (e.g. parsed JSON)."""
+        return cls(
+            website=data["website"],
+            username=data["username"],
+            password=data["password"],
+            category=data.get("category", "General"),
+            created=data.get("created"),
+            updated=data.get("updated"),
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"Credential(website={self.website!r}, "
+            f"username={self.username!r}, "
+            f"category={self.category!r})"
+        )
+
+class PasswordManager:
+    """In-memory manager for Credential objects.
+
+    Provides the OOP API. The module-level functions
+    (add_credential, search_credential, etc.) remain available
+    as the function-based API and are used by the tests.
+    """
+
+    def __init__(self) -> None:
+        self.credentials: list[Credential] = []
+
+    def add(
+        self,
+        website: str,
+        username: str,
+        password: str,
+        category: str = "General",
+    ) -> Credential:
+        """Add a new credential. Raises ValueError on invalid or duplicate."""
+        if not validate_credential(website, username, password):
+            raise ValueError("Invalid credential fields.")
+        if self.find(website, username) is not None:
+            raise ValueError(
+                f"Credential for {website} / {username} already exists."
+            )
+        cred = Credential(website, username, password, category)
+        self.credentials.append(cred)
+        return cred
+
+    def find(
+        self,
+        website: str | None = None,
+        username: str | None = None,
+    ) -> Credential | None:
+        """Find a credential by (website, username), case-insensitive."""
+        for cred in self.credentials:
+            if website is not None and cred.website.lower() != website.lower():
+                continue
+            if username is not None and cred.username.lower() != username.lower():
+                continue
+            return cred
+        return None
+
+    def list_safe(self) -> list[dict]:
+        """Return dicts for display without passwords."""
+        return [
+            {
+                "website": c.website,
+                "username": c.username,
+                "category": c.category,
+                "created": c.created,
+                "updated": c.updated,
+            }
+            for c in self.credentials
+        ]
+
+    def update(
+        self,
+        website: str,
+        username: str,
+        new_username: str | None = None,
+        new_password: str | None = None,
+        new_category: str | None = None,
+    ) -> Credential:
+        """Update an existing credential. Raises ValueError if not found."""
+        cred = self.find(website, username)
+        if cred is None:
+            raise ValueError(f"No credential found for {website} / {username}.")
+
+        if new_username is not None and new_username.lower() != cred.username.lower():
+            if self.find(website, new_username) is not None:
+                raise ValueError(
+                    f"Username {new_username} already exists for {website}."
+                )
+            cred.username = new_username
+
+        if new_password is not None:
+            if not new_password:
+                raise ValueError("Password cannot be empty.")
+            cred.password = new_password
+
+        if new_category is not None:
+            cred.category = new_category
+
+        cred.updated = date.today().isoformat()
+        return cred
+
+    def delete(self, website: str, username: str) -> bool:
+        """Remove a credential. Returns True if removed."""
+        cred = self.find(website, username)
+        if cred is None:
+            return False
+        self.credentials.remove(cred)
+        return True
+
+    def reveal(self, website: str, username: str) -> str | None:
+        """Return the plaintext password, or None if not found."""
+        cred = self.find(website, username)
+        return cred.password if cred is not None else None
+
+    def all(self) -> list[Credential]:
+        """Return the underlying list of Credential objects."""
+        return self.credentials
+
+    def __len__(self) -> int:
+        return len(self.credentials)
+
+class PasswordGenerator:
+    """Thin OOP wrapper around generate_password and check_password_strength."""
+
+    def generate(
+        self,
+        length: int = 16,
+        use_upper: bool = True,
+        use_lower: bool = True,
+        use_digits: bool = True,
+        use_symbols: bool = True,
+    ) -> str:
+        return generate_password(
+            length, use_upper, use_lower, use_digits, use_symbols
+        )
+
+    def check_strength(self, password: str) -> dict:
+        return check_password_strength(password)
 
 def generate_password(
     length: int,

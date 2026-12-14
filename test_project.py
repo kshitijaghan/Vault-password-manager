@@ -2,6 +2,9 @@ import string
 import pytest
 from project import (
     MIN_LENGTH,
+    Credential,
+    PasswordGenerator,
+    PasswordManager,
     add_credential,
     check_password_strength,
     delete_credential,
@@ -203,3 +206,79 @@ def test_reveal_credential():
     add_credential(vault, "github.com", "alice", "S3cret!")
     assert reveal_credential(vault, "github.com", "alice") == "S3cret!"
     assert reveal_credential(vault, "github.com", "ghost") is None
+
+def test_credential_to_dict_and_back():
+    c = Credential("github.com", "alice", "S3cret!", category="Dev")
+    d = c.to_dict()
+    assert d["website"] == "github.com"
+    assert d["username"] == "alice"
+    assert d["password"] == "S3cret!"
+    assert d["category"] == "Dev"
+    c2 = Credential.from_dict(d)
+    assert c2.website == c.website
+    assert c2.username == c.username
+    assert c2.password == c.password
+    assert c2.category == c.category
+
+
+def test_credential_repr_hides_password():
+    c = Credential("github.com", "alice", "S3cret!")
+    r = repr(c)
+    assert "S3cret!" not in r
+    assert "github.com" in r
+
+
+def test_credential_identity_is_case_insensitive():
+    c = Credential("GitHub.com", "Alice", "pw")
+    assert c.identity == ("github.com", "alice")
+
+
+def test_manager_add_and_find():
+    m = PasswordManager()
+    cred = m.add("github.com", "alice", "pw")
+    assert len(m) == 1
+    assert m.find("github.com", "alice") is cred
+    assert m.find("GITHUB.COM", "ALICE") is cred
+
+
+def test_manager_rejects_duplicate():
+    m = PasswordManager()
+    m.add("github.com", "alice", "pw1")
+    with pytest.raises(ValueError):
+        m.add("github.com", "alice", "pw2")
+
+
+def test_manager_list_safe_hides_password():
+    m = PasswordManager()
+    m.add("github.com", "alice", "S3cret!")
+    safe = m.list_safe()
+    assert len(safe) == 1
+    assert "password" not in safe[0]
+
+
+def test_manager_update_and_delete():
+    m = PasswordManager()
+    m.add("github.com", "alice", "oldpw")
+    updated = m.update("github.com", "alice", new_password="newpw")
+    assert updated.password == "newpw"
+    assert m.reveal("github.com", "alice") == "newpw"
+    assert m.delete("github.com", "alice") is True
+    assert m.delete("github.com", "alice") is False
+    assert len(m) == 0
+
+
+def test_manager_update_username_collision():
+    m = PasswordManager()
+    m.add("github.com", "alice", "pw")
+    m.add("github.com", "bob", "pw")
+    with pytest.raises(ValueError):
+        m.update("github.com", "alice", new_username="bob")
+
+
+def test_password_generator_class():
+    gen = PasswordGenerator()
+    pw = gen.generate(20, True, True, True, True)
+    assert len(pw) == 20
+    result = gen.check_strength(pw)
+    assert "score" in result
+    assert "label" in result
