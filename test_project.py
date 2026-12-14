@@ -11,7 +11,9 @@ from project import (
     delete_credential,
     derive_key,
     encrypt_vault,
+    format_security_report,
     generate_password,
+    generate_security_report,
     load_encrypted_vault,
     load_vault,
     prompt_master_password,
@@ -446,3 +448,74 @@ def test_load_encrypted_vault_missing_file(tmp_path):
     path = tmp_path / "nope.enc"
     with pytest.raises(FileNotFoundError):
         load_encrypted_vault("master-pw", path)
+
+def test_security_report_empty_vault():
+    m = PasswordManager()
+    report = generate_security_report(m)
+    assert report["total"] == 0
+    assert report["weak"] == 0
+    assert report["reused"] == 0
+    assert report["summary"] == "No accounts saved yet."
+    assert report["needs_attention"] is False
+
+
+def test_security_report_weak_detection():
+    m = PasswordManager()
+    m.add("github.com", "alice", "abc")   # very weak
+    m.add("gitlab.com", "bob", "Abcdefgh12345678!@")  # very strong
+    report = generate_security_report(m)
+    assert report["total"] == 2
+    assert report["weak"] == 1
+    assert report["strong"] == 1
+    assert ("github.com", "alice") in report["weak_accounts"]
+    assert report["needs_attention"] is True
+
+
+def test_security_report_reused_detection():
+    m = PasswordManager()
+    m.add("github.com", "alice", "SharedPass123!")
+    m.add("gitlab.com", "bob", "SharedPass123!")
+    m.add("bitbucket.org", "carol", "UniquePass456!")
+    report = generate_security_report(m)
+    assert report["reused"] == 2  # two accounts share a password
+    assert ("github.com", "alice") in report["reused_accounts"]
+    assert ("gitlab.com", "bob") in report["reused_accounts"]
+
+
+def test_security_report_category_counts():
+    m = PasswordManager()
+    m.add("github.com", "alice", "Abcdefgh12345678!@", category="Development")
+    m.add("gitlab.com", "bob", "Abcdefgh12345678!@", category="Development")
+    m.add("bank.com", "carol", "Abcdefgh12345678!@", category="Finance")
+    report = generate_security_report(m)
+    assert report["by_category"]["Development"] == 2
+    assert report["by_category"]["Finance"] == 1
+
+
+def test_security_report_stale_detection():
+    m = PasswordManager()
+    cred = m.add("github.com", "alice", "Abcdefgh12345678!@")
+    cred.updated = "2020-01-01"  # ancient
+    report = generate_security_report(m)
+    assert report["stale"] == 1
+    assert ("github.com", "alice") in report["stale_accounts"]
+
+
+def test_security_report_format_hides_passwords():
+    """The formatted report must not contain any password."""
+    m = PasswordManager()
+    m.add("github.com", "alice", "WEAK")
+    report = generate_security_report(m)
+    formatted = format_security_report(report)
+    assert "WEAK" not in formatted
+    assert "github.com" in formatted
+    assert "alice" in formatted
+
+
+def test_security_report_format_contains_summary():
+    m = PasswordManager()
+    m.add("github.com", "alice", "Abcdefgh12345678!@")
+    report = generate_security_report(m)
+    formatted = format_security_report(report)
+    assert "SECURITY REPORT" in formatted
+    assert report["summary"] in formatted

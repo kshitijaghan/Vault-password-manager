@@ -361,6 +361,139 @@ def prompt_master_password(confirm: bool = False) -> str:
             raise ValueError("Passwords did not match.")
     return password
 
+def generate_security_report(manager: PasswordManager) -> dict:
+    """Analyze credentials and return a security report dict.
+
+    Returns:
+      {
+        "total": int,
+        "weak": int,
+        "strong": int,
+        "reused": int,
+        "reused_accounts": list[tuple[str, str]],  # (website, username)
+        "weak_accounts": list[tuple[str, str]],
+        "stale": int,
+        "stale_accounts": list[tuple[str, str]],
+        "by_category": dict[str, int],
+        "needs_attention": bool,
+        "summary": str,
+      }
+    """
+    from datetime import date
+
+    total = len(manager)
+    weak_accounts = []
+    strong_accounts = []
+    stale_accounts = []
+    by_category: dict[str, int] = {}
+
+    # Collect password -> list of accounts (for reuse detection)
+    password_map: dict[str, list[tuple[str, str]]] = {}
+
+    today = date.today()
+
+    for cred in manager.all():
+        # Category count
+        cat = cred.category or "General"
+        by_category[cat] = by_category.get(cat, 0) + 1
+
+        # Strength check
+        result = check_password_strength(cred.password)
+        if result["label"] in ("Weak", "Fair"):
+            weak_accounts.append((cred.website, cred.username))
+        else:
+            strong_accounts.append((cred.website, cred.username))
+
+        # Password reuse tracking
+        password_map.setdefault(cred.password, []).append(
+            (cred.website, cred.username)
+        )
+
+        # Stale check: updated more than 90 days ago
+        try:
+            updated_date = date.fromisoformat(cred.updated)
+            if (today - updated_date).days > 90:
+                stale_accounts.append((cred.website, cred.username))
+        except (ValueError, TypeError):
+            pass  # malformed date - skip stale check
+
+    # Reused: passwords appearing in 2+ credentials
+    reused_accounts: list[tuple[str, str]] = []
+    for pw, accounts in password_map.items():
+        if len(accounts) >= 2:
+            reused_accounts.extend(accounts)
+
+    weak_count = len(weak_accounts)
+    strong_count = len(strong_accounts)
+    reused_count = len(reused_accounts)
+    stale_count = len(stale_accounts)
+    needs_attention = bool(weak_accounts or reused_accounts or stale_accounts)
+
+    if total == 0:
+        summary = "No accounts saved yet."
+    elif needs_attention:
+        summary = "Some saved accounts need attention."
+    else:
+        summary = "All accounts look good."
+
+    return {
+        "total": total,
+        "weak": weak_count,
+        "strong": strong_count,
+        "reused": reused_count,
+        "reused_accounts": reused_accounts,
+        "weak_accounts": weak_accounts,
+        "stale": stale_count,
+        "stale_accounts": stale_accounts,
+        "by_category": by_category,
+        "needs_attention": needs_attention,
+        "summary": summary,
+    }
+
+
+def format_security_report(report: dict) -> str:
+    """Format a security report dict as a printable string."""
+    lines = []
+    lines.append("=" * 40)
+    lines.append("        VAULT SECURITY REPORT")
+    lines.append("=" * 40)
+    lines.append("")
+    lines.append(f"Total accounts:       {report['total']:>3}")
+    lines.append(f"Weak passwords:       {report['weak']:>3}")
+    lines.append(f"Strong passwords:     {report['strong']:>3}")
+    lines.append(f"Reused passwords:     {report['reused']:>3}")
+    lines.append(f"Stale passwords:      {report['stale']:>3}")
+    lines.append("")
+
+    if report["by_category"]:
+        lines.append("Accounts by category:")
+        for cat, count in sorted(report["by_category"].items()):
+            lines.append(f"  {cat:<20} {count}")
+        lines.append("")
+
+    if report["weak_accounts"]:
+        lines.append("Weak accounts:")
+        for website, username in report["weak_accounts"]:
+            lines.append(f"  - {website} ({username})")
+        lines.append("")
+
+    if report["reused_accounts"]:
+        lines.append("Reused password accounts:")
+        for website, username in report["reused_accounts"]:
+            lines.append(f"  - {website} ({username})")
+        lines.append("")
+
+    if report["stale_accounts"]:
+        lines.append("Passwords not updated in 90+ days:")
+        for website, username in report["stale_accounts"]:
+            lines.append(f"  - {website} ({username})")
+        lines.append("")
+
+    lines.append("Security summary:")
+    lines.append(report["summary"])
+    lines.append("=" * 40)
+    return "\n".join(lines)
+
 def generate_password(
     length: int,
     use_upper: bool,
