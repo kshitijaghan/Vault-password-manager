@@ -1,7 +1,6 @@
 # VAULT — Personal Password Manager
 
-#### Video Demo: [YOUR_VIDEO_URL_HERE]
-
+#### Video Demo: https://youtu.be/U0dSX0s55WY
 ## Description
 
 Vault is a terminal-based personal password manager written in Python for the CS50P final project. It lets a single user create an encrypted vault protected by a master password, then add, view, search, update and delete website credentials, generate strong random passwords, check password strength, and view a security report that flags weak, reused and stale passwords.
